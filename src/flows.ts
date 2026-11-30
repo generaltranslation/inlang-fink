@@ -184,11 +184,13 @@ export function messageFromSource(bundle: BundleNested, source: MessageNested | 
   // The forms the inlang SDK requires in the locale, with the source's select values and exact numbers.
   const forms = requiredVariants({ locale, selectors }, bundle.declarations, { referenceVariants: source.variants });
   const fallback = source.variants.find(variant => variant.matches.every(match => match.type === "catchall-match")) ?? source.variants.at(-1);
+  // When a plural selector is dropped, copy only its default form for the remaining selectors.
+  const candidates = source.variants.filter(variant => dropped.every(key => ["*", "other"].includes(matchValue(variant, key))));
   const variants = forms.map(matches => {
     // The source form with the same keys, else the one that would match ("other" for "*").
     const keys = matches.map(match => [match.key, match.type === "literal-match" ? match.value : "*"] as const);
-    const from = source.variants.find(variant => keys.every(([key, value]) => matchValue(variant, key) === value || (value === "*" && matchValue(variant, key) === "other")))
-      ?? source.variants.find(variant => keys.every(([key, value]) => matchValue(variant, key) === value || matchValue(variant, key) === "*"))
+    const from = candidates.find(variant => keys.every(([key, value]) => matchValue(variant, key) === value || (value === "*" && matchValue(variant, key) === "other")))
+      ?? candidates.find(variant => keys.every(([key, value]) => matchValue(variant, key) === value || matchValue(variant, key) === "*"))
       ?? fallback;
     return { id: crypto.randomUUID(), message_id: messageId, matches, pattern: copy ? structuredClone(from?.pattern ?? []) : [] };
   });
