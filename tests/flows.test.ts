@@ -79,6 +79,18 @@ describe("start from the source", () => {
     expect(shape.variants).toHaveLength(1);
   });
 
+  it.each([false, true])("copies the default plural form to Japanese (reversed: %s)", reversed => {
+    const source = plural("en", "Exactly one file was selected", "Show selected files");
+    const [one, other] = source.variants;
+    one!.pattern = [t("Exactly one file was selected")];
+    other!.pattern = [t("Show selected files")];
+    if (reversed) source.variants.reverse();
+
+    const shape = messageFromSource({ ...bundle, messages: [source] }, source, "ja", "m-ja", true);
+    expect(shape.selectors).toEqual([]);
+    expect(shape.variants).toMatchObject([{ matches: [], pattern: [t("Show selected files")] }]);
+  });
+
   it("tracks which source words are left", () => {
     const seeded = words(english.variants[1]!.pattern);
     expect(seeded).toEqual(["invitations", "sent", "to"]);
