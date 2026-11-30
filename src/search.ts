@@ -15,6 +15,17 @@ export function searchText(bundle: BundleNested): string {
   return parts.join("\n").toLowerCase();
 }
 
+/** For each code unit of `text.toLowerCase()`, its offset in `text`: some characters ("İ") lowercase to more units. */
+function originalOffsets(text: string): number[] {
+  const offsets: number[] = [];
+  let start = 0;
+  for (const char of text) {
+    for (let i = 0; i < char.toLowerCase().length; i++) offsets.push(start + Math.min(i, char.length - 1));
+    start += char.length;
+  }
+  return offsets;
+}
+
 // Shared with <inlang-pattern-view>, which styles this highlight inside its shadow root.
 const HIGHLIGHT = "inlang-search";
 /** Marks matches in message keys, source text and translation editors with the CSS Custom Highlight API. */
@@ -29,10 +40,11 @@ export function highlightMatches(root: Element | null, terms: string[]) {
     const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, { acceptNode: node => node.parentElement?.closest("style") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
     for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
       const text = node.data.toLowerCase();
-      if (text.length !== node.data.length) continue; // Case mapping changed offsets; skip rather than misplace.
+      const offsets = text.length === node.data.length ? null : originalOffsets(node.data);
       for (const term of terms) {
         for (let index = text.indexOf(term); index !== -1; index = text.indexOf(term, index + term.length)) {
-          const range = new Range(); range.setStart(node, index); range.setEnd(node, index + term.length); ranges.push(range);
+          const last = index + term.length - 1;
+          const range = new Range(); range.setStart(node, offsets ? offsets[index] : index); range.setEnd(node, (offsets ? offsets[last] : last) + 1); ranges.push(range);
         }
       }
     }
