@@ -124,18 +124,25 @@ test("messages in a shared package: the apps that use it are analyzed, others ar
 
 test("Paraglide: in a related package, `m` through an alias is analyzed; in an unrelated one only an import from paraglide counts", async () => {
   const alias = "<script>\n\timport { m } from '$lib/i18n/messages';\n</script>\n<button>{m.save()}</button>\n";
+  const filler = "<!-- filler -->\n".repeat(Math.ceil(MAX_FILE / 16));
+  const direct = "<script>import { m } from '$lib/paraglide/messages.js';</script>{m.title()}";
   const result = await extractSource(archive(
     entry("repo-sha/apps/web/package.json", '{"name":"web","dependencies":{"@repo/ui":"*"}}'),
     entry("repo-sha/apps/web/project.inlang/settings.json", "{}"),
     entry("repo-sha/apps/web/src/routes/+page.svelte", "{m.hello()}"),
     entry("repo-sha/packages/ui/package.json", '{"name":"@repo/ui"}'),
     entry("repo-sha/packages/ui/src/Save.svelte", alias),
+    entry("repo-sha/packages/ui/src/LargeSave.svelte", filler + alias),
+    entry("repo-sha/packages/ui/src/LargePage.svelte", direct + filler),
     entry("repo-sha/apps/blog/package.json", '{"name":"blog"}'),
     entry("repo-sha/apps/blog/src/Save.svelte", alias),
-    entry("repo-sha/apps/blog/src/Page.svelte", "<script>import { m } from '$lib/paraglide/messages.js';</script>{m.title()}"),
+    entry("repo-sha/apps/blog/src/Page.svelte", direct),
+    entry("repo-sha/apps/blog/src/LargeSave.svelte", alias + filler),
+    entry("repo-sha/apps/blog/src/LargePage.svelte", alias + filler + direct),
   ), { keep: path => isSourcePath(path, "apps/web"), source: USAGE_SOURCES["plugin.inlang.messageFormat"]!, scope: "apps/web" });
   expect(Object.keys(result.files)).toEqual(["apps/web/src/routes/+page.svelte", "packages/ui/src/Save.svelte"]);
-  expect(result.outside).toEqual(["apps/blog/src/Page.svelte"]);
+  expect(result.skipped).toEqual(["packages/ui/src/LargeSave.svelte", "packages/ui/src/LargePage.svelte"]);
+  expect(result.outside).toEqual(["apps/blog/src/Page.svelte", "apps/blog/src/LargePage.svelte"]);
 });
 
 test("an oversized Markdown file whose next-intl calls are only examples in code blocks is not reported", async () => {

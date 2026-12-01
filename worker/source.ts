@@ -47,10 +47,10 @@ class Bytes {
     }
     return true;
   }
-  /** Reads `size` bytes in chunks and tells whether their text, line by line through `lines`, matches `pattern`, without holding the whole file. */
-  async scan(size: number, pattern: RegExp, lines: (line: string) => string = line => line): Promise<boolean | undefined> {
+  /** Searches in chunks. A primary match takes precedence over a fallback match anywhere in the file. */
+  async scan(size: number, pattern: RegExp, lines: (line: string) => string, fallback?: RegExp): Promise<"match" | "fallback" | false | undefined> {
     const decoder = new TextDecoder();
-    let left = size, tail = "", pending = "";
+    let left = size, tail = "", pending = "", matchedFallback = false;
     while (left > 0) {
       const chunk = await this.take(Math.min(64 * 1024, left));
       if (!chunk) return;
@@ -59,10 +59,11 @@ class Bytes {
       // an incomplete last line waits for the next chunk, unless it is very long
       pending = left > 0 && split.at(-1)!.length < 256 * 1024 ? split.pop()! : "";
       const text = tail + split.map(lines).join("\n") + "\n";
-      if (pattern.test(text)) return (await this.skip(left)) ? true : undefined;
+      if (pattern.test(text)) return (await this.skip(left)) ? "match" : undefined;
+      if (!matchedFallback && fallback?.test(text)) matchedFallback = true;
       tail = text.slice(-256);
     }
-    return false;
+    return matchedFallback ? "fallback" : false;
   }
 }
 
@@ -148,10 +149,11 @@ export async function extractSource(archive: ReadableStream<Uint8Array>, options
       keptElsewhere += size;
       elsewhere.set(path, { content: keptElsewhere <= MAX_KEPT ? content : undefined, imports });
     } else if ((wanted && source) || other) {
-      const found = await bytes.scan(size, wanted ? source!.mentions : source!.imports, runnableLines(path));
+      const { imports, mentions } = source!;
+      const found = await bytes.scan(size, wanted ? mentions : imports, runnableLines(path), other && mentions !== imports ? mentions : undefined);
       if (found === undefined || !(await bytes.skip(padded - size))) throw new HttpError(502, "The repository archive ended early.");
       if (found && wanted) skipped.push(path);
-      else if (found) elsewhere.set(path, { imports: true });
+      else if (found) elsewhere.set(path, { imports: found === "match" });
     } else if (!(await bytes.skip(padded))) throw new HttpError(502, "The repository archive ended early.");
   }
   const outside: string[] = [];
