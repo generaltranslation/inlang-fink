@@ -48,7 +48,8 @@ export async function push(input: PushInput, token: string): Promise<{ head: str
   const settingsPath = `${input.projectPath}/settings.json`;
   const nextSettings = input.files[settingsPath] ? JSON.parse(input.files[settingsPath]) : settings;
   try { validateSettingsEdit(settings, nextSettings); } catch (error) { throw new HttpError(400, error instanceof Error ? error.message : "Invalid settings edit."); }
-  const allowed = new Set<string>([settingsPath]);
+  // Bundle guidance is written to <project>.inlang/descriptions.json, not a locale pathPattern.
+  const allowed = new Set<string>([settingsPath, `${input.projectPath}/descriptions.json`]);
   for (const key of ["plugin.inlang.i18next", "plugin.inlang.messageFormat", "plugin.inlang.nextIntl"]) {
     const configured = settings[key]?.pathPattern;
     const patterns = typeof configured === "string" ? [configured] : Array.isArray(configured) ? configured : configured && typeof configured === "object" ? Object.values(configured) : [];
