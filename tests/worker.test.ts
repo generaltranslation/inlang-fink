@@ -53,6 +53,20 @@ test("push rejects JSON files outside the project's configured resource paths", 
   await expect(push({ ...input, files: { "package.json": "{}" } }, "test-token")).rejects.toMatchObject({ status: 400 });
   expect(mock).toHaveBeenCalledTimes(2);
 });
+test("push accepts the bundle description companion, including a description-only commit", async () => {
+  const settingsFile = { encoding: "base64", size: 150, content: btoa(JSON.stringify({ baseLocale: "en", locales: ["en"], "plugin.inlang.messageFormat": { pathPattern: "./messages/{locale}.json" } })) };
+  const companion = JSON.stringify({ version: 1, descriptions: { save: "Save the document" } });
+  const run = async (files: Record<string, string>, projectPath = input.projectPath) => {
+    const responses: unknown[] = [{ object: { sha: input.head } }, settingsFile, graphqlCommit];
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json(responses.shift())));
+    return push({ ...input, projectPath, files }, "test-token");
+  };
+  await expect(run({ "project.inlang/descriptions.json": companion })).resolves.toMatchObject({ head: "d".repeat(40) });
+  await expect(run({ "project.inlang/descriptions.json": companion, "messages/en.json": '{"hello":"Hi"}' })).resolves.toMatchObject({ head: "d".repeat(40) });
+  await expect(run({ "apps/web/project.inlang/descriptions.json": companion }, "apps/web/project.inlang")).resolves.toMatchObject({ head: "d".repeat(40) });
+  await expect(run({ "other.inlang/descriptions.json": companion })).rejects.toMatchObject({ status: 400 });
+  await expect(run({ "project.inlang/descriptions.json": companion }, "apps/web/project.inlang")).rejects.toMatchObject({ status: 400 });
+});
 test("push accepts next-intl resource files, also the sourceLanguageFilePath, and nothing else", async () => {
   const remote = { baseLocale: "en", locales: ["en", "de"], "plugin.inlang.nextIntl": { pathPattern: "./messages/{locale}.json", sourceLanguageFilePath: "./messages/main.json" } };
   const run = async (files: Record<string, string>) => {
