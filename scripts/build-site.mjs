@@ -1,9 +1,10 @@
 // Writes the static docs and comparison pages, sitemap.xml, robots.txt and llms.txt into dist/,
 // and puts a static copy of the landing page into dist/index.html for crawlers. Runs after
 // `vite build` (see package.json).
+import { execSync } from "node:child_process";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { createServer } from "vite";
+import { build, createServer } from "vite";
 import { loadPages, renderPage, renderNotFound, sitemap, robots, llmsTxt, llmsFullTxt, pageMarkdown, url } from "./site.mjs";
 
 const dist = "dist";
@@ -19,8 +20,29 @@ await writeFile(path.join(dist, "sitemap.xml"), sitemap(pages));
 await writeFile(path.join(dist, "robots.txt"), robots());
 await writeFile(path.join(dist, "llms.txt"), llmsTxt(pages));
 await writeFile(path.join(dist, "llms-full.txt"), llmsFullTxt(pages));
-// The same self-hosted fonts as the app (src/fonts.css), then the site styles.
-await writeFile(path.join(dist, "site.css"), (await readFile("src/fonts.css", "utf8")) + (await readFile("site/site.css", "utf8")));
+// The same self-hosted fonts as the app (src/fonts.css), the site styles, and the shared cookie banner styles.
+await writeFile(path.join(dist, "site.css"), (await readFile("src/fonts.css", "utf8")) + (await readFile("site/site.css", "utf8")) + "\n" + (await readFile("src/cookie-banner.css", "utf8")));
+// Bundle PostHog analytics and the shared .inlang.com cookie consent banner for the static docs/compare/teams pages.
+const commit = process.env.GITHUB_SHA?.slice(0, 7) ?? (() => { try { return execSync("git rev-parse --short HEAD").toString().trim(); } catch { return "dev"; } })();
+const appVersion = `${JSON.parse(await readFile("package.json", "utf8")).version}+${commit}`;
+await build({
+  configFile: false,
+  logLevel: "error",
+  define: { __APP_VERSION__: JSON.stringify(appVersion) },
+  build: {
+    outDir: dist,
+    emptyOutDir: false,
+    target: "es2022",
+    rollupOptions: {
+      input: path.resolve("src/site-analytics.ts"),
+      output: {
+        entryFileNames: "site-analytics.js",
+        chunkFileNames: "assets/site-[name]-[hash].js",
+        format: "es",
+      },
+    },
+  },
+});
 // The Markdown twins point search engines at their HTML page. The Worker sets this header for
 // /docs/* and /compare/* (run_worker_first); _headers covers the two top-level twins.
 await appendFile(path.join(dist, "_headers"), pages.filter(page => !page.slug.includes("/")).map(page => `\n/${page.slug}.md\n  Link: <${url(page.slug)}>; rel="canonical"\n`).join(""));

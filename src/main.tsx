@@ -6,5 +6,5 @@ import { initTelemetry } from "./telemetry";
 import "./fonts.css";
 import "./style.css";
 setBasePath("/shoelace");
-initTelemetry();
+void initTelemetry().catch((error) => console.error("Analytics failed to load", error));
 createRoot(document.getElementById("root")!).render(<App />);

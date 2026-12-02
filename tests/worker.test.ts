@@ -151,3 +151,20 @@ test("unknown docs and comparison pages are 404s instead of the app's fallback p
   expect(markdown.headers.get("Link")).toBe('<https://fink.inlang.com/docs/checks>; rel="canonical"');
   expect(await markdown.text()).toBe("# Checks");
 });
+test("ingest proxy forwards static and array paths to us-assets and strips cookies", async () => {
+  const mock = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
+  vi.stubGlobal("fetch", mock);
+  const env = {} as Env;
+  await worker.fetch(new Request("https://fink.inlang.com/ingest/static/recorder.js", { headers: { Cookie: "cookie_consent=yes", "cf-connecting-ip": "1.2.3.4" } }), env);
+  await worker.fetch(new Request("https://fink.inlang.com/ingest/array/phc_test/config.js", { headers: { Cookie: "fink_session=secret" } }), env);
+  await worker.fetch(new Request("https://fink.inlang.com/ingest/e/?ip=1", { method: "POST", body: "{}", headers: { Cookie: "cookie_consent=yes", "cf-connecting-ip": "5.6.7.8" } }), env);
+  const calls = mock.mock.calls.map(([target, init]) => ({ url: String(target), headers: new Headers((init as RequestInit).headers) }));
+  expect(calls.map(call => call.url)).toEqual([
+    "https://us-assets.i.posthog.com/static/recorder.js",
+    "https://us-assets.i.posthog.com/array/phc_test/config.js",
+    "https://us.i.posthog.com/e/?ip=1",
+  ]);
+  for (const call of calls) expect(call.headers.get("cookie")).toBeNull();
+  expect(calls[0].headers.get("x-forwarded-for")).toBe("1.2.3.4");
+  expect(calls[2].headers.get("x-forwarded-for")).toBe("5.6.7.8");
+});

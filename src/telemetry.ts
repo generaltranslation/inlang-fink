@@ -1,17 +1,17 @@
-import posthog from "posthog-js/dist/module.slim.no-external";
+import { cookieConsentGiven, type CookieConsent } from "./cookies";
 
-// Anonymous usage counts for the inlang PostHog project (shared by all inlang apps; `app` tells
-// them apart). Only the events below are sent: no autocapture, pageviews, recordings, surveys or
-// flags, and never message text, keys, file names or GitHub logins (logins are hashed).
+// General Translation's "Cloud" PostHog project (shared with generaltranslation.com and inlang.com).
+// Never sends message text, keys, file names or raw GitHub logins (logins and repos are hashed,
+// and URL query parameters like ?repo=...&project=... are stripped before sending).
 //
-// Events follow PostHog's category:object_action naming:
+// Custom app events follow PostHog's category:object_action naming:
 // - app:session_start            Fink opens (active users, retention)
 // - project:project_view         a project finishes loading (project, team and catalog size)
 // - changes:commit_create        a push to GitHub succeeds
 // - cloud:interest_button_click  interest in something not built yet (machine translation)
-const TOKEN = "phc_xTDR5yXmkYykE7mct3fgxqDSFcJdg4nELhqWwEkUzdLH";
-/** Production only; previews and local builds stay out of the data. */
-const PRODUCTION = ["fink.inlang.com", "fink.opral.workers.dev"];
+const TOKEN = "phc_rH1nuPeAuDviJYOBl36xX5g5o6j41VMK8xp12bChT2i";
+/** Production only; previews and local builds stay out of the data unless forced via localStorage. */
+const PRODUCTION = ["fink.inlang.com"];
 declare const __APP_VERSION__: string;
 
 export type TelemetryEvent =
@@ -20,40 +20,95 @@ export type TelemetryEvent =
   | { event: "changes:commit_create"; properties: { message_count: number; language_count: number } }
   | { event: "cloud:interest_button_click"; properties: { topic: "machine_translation"; step: "open" | "form" } };
 
-let enabled = false;
+type PostHogClient = typeof import("posthog-js").default;
 
-export function initTelemetry() {
+let enabled = false;
+let initPromise: Promise<PostHogClient | null> | null = null;
+let client: PostHogClient | null = null;
+const pendingEvents: Array<{ event: string; properties?: Record<string, unknown> }> = [];
+let pendingConsent: CookieConsent | null = null;
+let pendingIdentify: { hasValue: boolean; login: string | undefined } = { hasValue: false, login: undefined };
+
+function handleGtLinkClick(event: MouseEvent) {
+  if (event.type === "auxclick" && event.button !== 1) return;
+  if (!(event.target instanceof Element)) return;
+  const link = event.target.closest<HTMLAnchorElement>("a[href]");
+  if (!link || !/(^|\.)generaltranslation\.com$/.test(link.hostname)) return;
+
+  captureEvent("gt_link_clicked", { href: link.href });
+}
+
+function applyConsentToClient(posthog: PostHogClient, consent: CookieConsent) {
+  posthog.set_config({
+    persistence: consent === "yes" ? "cookie" : "memory",
+  });
+  if (consent === "yes") {
+    posthog.startSessionRecording();
+  } else {
+    posthog.stopSessionRecording();
+  }
+}
+
+export function initTelemetry(): Promise<PostHogClient | null> {
+  if (initPromise) return initPromise;
+  if (typeof window === "undefined") return Promise.resolve(null);
+
   let forced = false;
   try { forced = localStorage.getItem("fink:telemetry") === "on"; } catch { /* storage unavailable */ }
-  enabled = PRODUCTION.includes(location.hostname) || forced;
-  if (!enabled) return;
-  posthog.init(TOKEN, {
-    // Through Fink's Worker (worker/index.ts), so ad blockers don't drop the counts.
-    api_host: "/ingest",
-    ui_host: "https://us.posthog.com",
-    autocapture: false,
-    capture_pageview: false,
-    capture_pageleave: false,
-    disable_session_recording: true,
-    disable_surveys: true,
-    capture_exceptions: false,
-    capture_performance: false,
-    advanced_disable_flags: true,
-    disable_external_dependency_loading: true,
-    persistence: "localStorage",
-    person_profiles: "identified_only",
-    // A handful of events per visit: send each right away. (With remote config off, the batch
-    // queue would otherwise only flush when the page is hidden.)
-    request_batching: false,
-    before_send: withoutUrlDetails,
-    // Bot traffic is dropped in production; the forced mode (local checks, tests) runs in automated browsers.
-    opt_out_useragent_filter: forced,
-  });
-  posthog.register({ app: "fink", app_version: __APP_VERSION__ });
+  enabled = PRODUCTION.includes(window.location.hostname) || forced;
+  if (!enabled) return Promise.resolve(null);
+
+  initPromise = (async () => {
+    const { default: posthog } = await import("posthog-js");
+    const consented = (pendingConsent ?? cookieConsentGiven()) === "yes";
+
+    posthog.init(TOKEN, {
+      // Through Fink's Worker (worker/index.ts), so ad blockers don't drop events.
+      api_host: "/ingest",
+      ui_host: "https://us.posthog.com",
+      capture_pageview: "history_change",
+      capture_pageleave: true,
+      persistence: consented ? "cookie" : "memory",
+      person_profiles: "always",
+      autocapture: false,
+      disable_session_recording: !consented,
+      // Set explicitly rather than relying on the SDK default.
+      session_recording: { maskAllInputs: true },
+      before_send: withoutUrlDetails,
+      // In forced local/test mode, send immediately and allow automated browser UAs.
+      ...(forced ? { request_batching: false, opt_out_useragent_filter: true } : {}),
+    });
+
+    const appVersion = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";
+    posthog.register({ app: "fink", app_version: appVersion });
+    client = posthog;
+
+    if (pendingConsent) {
+      applyConsentToClient(posthog, pendingConsent);
+      pendingConsent = null;
+    }
+
+    if (pendingIdentify.hasValue) {
+      const login = pendingIdentify.login;
+      pendingIdentify = { hasValue: false, login: undefined };
+      await applyIdentify(posthog, login);
+    }
+
+    for (const queued of pendingEvents.splice(0)) {
+      posthog.capture(queued.event, queued.properties);
+    }
+
+    document.addEventListener("click", handleGtLinkClick, { capture: true });
+    document.addEventListener("auxclick", handleGtLinkClick, { capture: true });
+
+    return posthog;
+  })();
+
+  return initPromise;
 }
 
 /** Fink's URLs name the repository (?repo=…&project=…): keep only origin and path in every URL property. */
-function withoutUrlDetails<T extends { properties?: Record<string, unknown>; $set?: Record<string, unknown>; $set_once?: Record<string, unknown> } | null>(event: T): T {
+export function withoutUrlDetails<T extends { properties?: Record<string, unknown>; $set?: Record<string, unknown>; $set_once?: Record<string, unknown> } | null>(event: T): T {
   for (const bag of [event?.properties, event?.$set, event?.$set_once])
     for (const [key, value] of Object.entries(bag ?? {}))
       if (typeof value === "string" && /^https?:\/\//.test(value)) {
@@ -65,8 +120,26 @@ function withoutUrlDetails<T extends { properties?: Record<string, unknown>; $se
 /** Whether events are sent (production, or forced locally); skip work that only telemetry needs otherwise. */
 export const telemetryEnabled = () => enabled;
 
+export function captureEvent(event: string, properties?: Record<string, unknown>) {
+  if (!enabled) return;
+  if (client) {
+    client.capture(event, properties);
+    return;
+  }
+  pendingEvents.push({ event, properties });
+}
+
 export function capture<T extends TelemetryEvent>(event: T["event"], properties: T["properties"]) {
-  if (enabled) posthog.capture(event, properties);
+  captureEvent(event, properties);
+}
+
+export function applyAnalyticsConsent(consent: CookieConsent) {
+  if (!enabled) return;
+  if (client) {
+    applyConsentToClient(client, consent);
+    return;
+  }
+  pendingConsent = consent;
 }
 
 /** A stable, non-reversible ID for content that must not leave the browser (logins, repositories). */
@@ -75,9 +148,31 @@ export async function hashId(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest).slice(0, 16), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+async function applyIdentify(posthog: PostHogClient, login: string | undefined) {
+  if (login) posthog.identify(await hashId(`github:${login}`));
+  else if (posthog.get_property("$user_state") === "identified") posthog.reset();
+}
+
 /** Signed-in users count once across devices; signed-out users stay anonymous. */
 export async function identify(login: string | undefined) {
   if (!enabled) return;
-  if (login) posthog.identify(await hashId(`github:${login}`));
-  else if (posthog.get_property("$user_state") === "identified") posthog.reset();
+  if (client) {
+    await applyIdentify(client, login);
+    return;
+  }
+  pendingIdentify = { hasValue: true, login };
+}
+
+/** Reset module state (for unit tests). */
+export function __resetTelemetryForTest() {
+  if (typeof document !== "undefined") {
+    document.removeEventListener("click", handleGtLinkClick, { capture: true });
+    document.removeEventListener("auxclick", handleGtLinkClick, { capture: true });
+  }
+  enabled = false;
+  initPromise = null;
+  client = null;
+  pendingEvents.length = 0;
+  pendingConsent = null;
+  pendingIdentify = { hasValue: false, login: undefined };
 }

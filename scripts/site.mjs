@@ -116,7 +116,7 @@ function pager(pages, current) {
 
 /** The site header; marks the link of the page's section ("docs", "teams", "compare"). */
 export const siteHeader = (current = "", pageSlug = "") => `<header class="site-header"><div class="site-header-inner"><a class="site-brand" href="/"><img src="/%F0%9F%90%A6.png" alt="" width="24" height="24">Fink</a><nav class="site-nav" aria-label="Site">${[["docs", "Docs"], ["teams", "For teams"], ["compare", "Compare"]].map(([slug, name]) => `<a href="/${slug}"${slug === current ? ` aria-current="${slug === pageSlug ? "page" : "true"}"` : ""}>${name}</a>`).join("")}</nav><span class="site-spacer"></span><a class="site-github" href="${REPOSITORY}">GitHub</a><a class="site-cta" href="/">Open Fink</a></div></header>`;
-export const siteFooter = `<footer class="site-footer"><div class="site-footer-inner"><span>© ${new Date().getFullYear()} Opral · Fink is open source (MIT). Part of inlang.</span><nav aria-label="Footer"><a href="/docs">Docs</a><a href="/teams">For teams</a><a href="/compare">Compare</a><a href="/docs/privacy">Privacy</a><a href="${REPOSITORY}">GitHub</a><a href="https://inlang.com">inlang</a><a href="https://paraglidejs.com">Paraglide JS</a></nav></div></footer>`;
+export const siteFooter = `<footer class="site-footer"><div class="site-footer-inner"><span>© ${new Date().getFullYear()} Opral · Fink is open source (MIT). Part of inlang.</span><nav aria-label="Footer"><a href="/docs">Docs</a><a href="/teams">For teams</a><a href="/compare">Compare</a><a href="/docs/privacy">Privacy</a><button type="button" class="cookie-settings-trigger" data-cookie-settings>Cookie settings</button><a href="${REPOSITORY}">GitHub</a><a href="https://inlang.com">inlang</a><a href="https://paraglidejs.com">Paraglide JS</a></nav></div></footer>`;
 
 const pageMeta = page => `Maintained by <a href="https://opral.com">Opral</a>, the team behind inlang · <a href="${REPOSITORY}/edit/main/${page.file}">Edit this page on GitHub</a> · <a href="${REPOSITORY}/issues">Report an issue</a> · <a href="/${page.slug}.md">Markdown</a>`;
 /** The editor screenshot from the landing page (src/heroShot.json). */
@@ -173,6 +173,7 @@ ${page.layout === "page" ? "" : pager(pages, page.slug)}
 </main>
 </div>`}
 ${siteFooter}
+<script type="module" src="/site-analytics.js"></script>
 </body>
 </html>
 `;

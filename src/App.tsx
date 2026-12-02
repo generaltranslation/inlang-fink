@@ -26,6 +26,7 @@ import { RECENT_KEY, forgetRecent, readRecent, recentKey, rememberRecent, setRec
 import { cleanupDrafts, deleteDraft, draftName, readDrafts, recordDraft, registerExisting, setDraftPending } from "./drafts";
 import { LocalDrafts } from "./LocalDrafts";
 import { capture, hashId, identify, telemetryEnabled } from "./telemetry";
+import { CookieBanner, CookieSettingsDialog } from "./CookieBanner";
 import { onlyExactZero, preparePush, replaceBundles, openRepositoryProject, syncWithRemote, gitBlobSha, readBundle, readBundles, getBaselineSignatures, bundleSignature, bundleSignatures, saveContext, settingsChanges, type LocalProject } from "./project";
 import { api, parseRepository, projectScope, repoQuery, type Repo, type RepoTree } from "./repository";
 
@@ -95,6 +96,7 @@ export default function App() {
   const [dirtyCount, setDirtyCount] = useState(0);
   const pendingCount = dirtyCount + Number(settingsDirty);
   const [showNewMessage, setShowNewMessage] = useState(false);
+  const [showCookieSettings, setShowCookieSettings] = useState(false);
   const [saving, setSaving] = useState(false);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const localRef = useRef<LocalProject | undefined>(undefined);
@@ -907,6 +909,8 @@ export default function App() {
           push={() => void publish()} mode={floatMode} />
       </>}
     </main>
-    <footer><div className="footer-grid"><span>© {new Date().getFullYear()} Opral · Fink is open source (MIT) · <span title="Fink sends anonymous counts (projects opened, project size, pushes) to help decide what to build. No message text, keys, file names or repository names.">Anonymous usage counts, no content</span></span><span className="footer-links"><a href="/docs">Docs</a><a href="/teams">For teams</a><a href="/compare">Compare</a><a href="/docs/privacy">Privacy</a><a href="https://github.com/opral/inlang-fink" target="_blank" rel="noreferrer">GitHub</a><a href="https://inlang.com" target="_blank" rel="noreferrer">inlang</a><a href="https://github.com/apps/inlang/installations/new" target="_blank" rel="noreferrer">Grant repository access</a></span></div></footer>
+    <footer><div className="footer-grid"><span>© {new Date().getFullYear()} Opral · Fink is open source (MIT) · <span title="Fink sends anonymous counts (projects opened, project size, pushes) to help decide what to build. No message text, keys, file names or repository names.">Anonymous usage counts, no content</span></span><span className="footer-links"><a href="/docs">Docs</a><a href="/teams">For teams</a><a href="/compare">Compare</a><a href="/docs/privacy">Privacy</a><button type="button" className="cookie-settings-trigger" onClick={() => setShowCookieSettings(true)}>Cookie settings</button><a href="https://github.com/opral/inlang-fink" target="_blank" rel="noreferrer">GitHub</a><a href="https://inlang.com" target="_blank" rel="noreferrer">inlang</a><a href="https://github.com/apps/inlang/installations/new" target="_blank" rel="noreferrer">Grant repository access</a></span></div></footer>
+    <CookieBanner />
+    {showCookieSettings && <CookieSettingsDialog onClose={() => setShowCookieSettings(false)} />}
   </>;
 }

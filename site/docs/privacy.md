@@ -20,7 +20,7 @@ order: 13
 
 ## Telemetry
 
-On fink.inlang.com, Fink sends four anonymous events to PostHog (US) to count usage:
+On fink.inlang.com, Fink sends page views and four usage events to PostHog (US) through Fink's own domain (`/ingest`):
 
 | Event | When | Properties |
 |---|---|---|
@@ -29,6 +29,8 @@ On fink.inlang.com, Fink sends four anonymous events to PostHog (US) to count us
 | `changes:commit_create` | a push succeeds | number of messages and languages |
 | `cloud:interest_button_click` | you open machine translation or its request form | which step |
 
-Fink never sends message text, keys, file names or repository names. Signed-in users are counted by a hashed GitHub login. URLs are cut to the page path. There is no autocapture, page view tracking or session recording. Events go through Fink's own domain, and PostHog receives your IP address as with any web request. PostHog also records standard browser and device properties.
+Fink never sends message text, keys, file names or repository names. Signed-in users are counted by a hashed GitHub login, and URL query parameters (such as `?repo=` and `?project=`) are stripped before sending.
+
+Analytics cookies and session recording (with all text inputs masked) are enabled only if you accept cookies in the consent banner or **Cookie settings** in the footer. Your preference is shared across `inlang.com` and its subdomains via the `cookie_consent` cookie; if you reject cookies, PostHog stays in memory-only mode with session recording off. PostHog receives your IP address as with any web request and records standard browser and device properties.
 
 Other services the page loads: GitHub avatars and GitHub's API for the star count. Fonts are served by Fink itself.

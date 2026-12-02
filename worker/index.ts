@@ -69,13 +69,14 @@ async function auth(request: Request, env: Env, url: URL): Promise<Response | un
  */
 async function ingest(request: Request, url: URL): Promise<Response> {
   const path = url.pathname.slice("/ingest".length);
-  const host = path.startsWith("/static/") ? "us-assets.i.posthog.com" : "us.i.posthog.com";
+  const host = path.startsWith("/static/") || path.startsWith("/array/") ? "us-assets.i.posthog.com" : "us.i.posthog.com";
   const headers = new Headers(request.headers);
   headers.delete("cookie");
   headers.set("host", host);
   const ip = request.headers.get("cf-connecting-ip");
   if (ip) headers.set("x-forwarded-for", ip);
-  return fetch(new Request(`https://${host}${path}${url.search}`, { method: request.method, headers, body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body, redirect: "follow" }));
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  return fetch(`https://${host}${path}${url.search}`, { method: request.method, headers, body: hasBody ? request.body : undefined, redirect: "follow", ...(hasBody ? { duplex: "half" } : {}) } as RequestInit);
 }
 
 /**
