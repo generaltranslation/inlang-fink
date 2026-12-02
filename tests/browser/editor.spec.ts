@@ -321,13 +321,24 @@ test("machine translation links to the request form and telemetry records intere
   let raw = "";
   await page.addInitScript(() => localStorage.setItem("fink:telemetry", "on"));
   await page.route("**/ingest/**", async route => {
-    // posthog-js gzips event batches (?compression=gzip-js).
+    // posthog-js gzips event batches (?compression=gzip-js) and also requests /flags/ and /array/.
+    const url = route.request().url();
+    if (url.includes("/ingest/flags") || url.includes("/ingest/decide")) {
+      await route.fulfill({ json: { flags: {}, config: {} } });
+      return;
+    }
+    if (url.includes("/ingest/array/") || url.includes("/ingest/static/")) {
+      await route.fulfill({ status: 200, contentType: "application/javascript", body: "" });
+      return;
+    }
     const buffer = route.request().postDataBuffer() ?? Buffer.alloc(0);
     const body = buffer[0] === 0x1f && buffer[1] === 0x8b ? gunzipSync(buffer).toString("utf8") : buffer.toString("utf8");
     raw += body;
     try {
-      const parsed = JSON.parse(body) as { event: string; properties: Record<string, unknown> } | { batch: { event: string; properties: Record<string, unknown> }[] } | { event: string; properties: Record<string, unknown> }[];
-      for (const item of Array.isArray(parsed) ? parsed : "batch" in parsed ? parsed.batch : [parsed]) events.push(item);
+      const parsed = JSON.parse(body) as { event?: string; properties?: Record<string, unknown> } | { batch: { event?: string; properties?: Record<string, unknown> }[] } | { event?: string; properties?: Record<string, unknown> }[];
+      for (const item of Array.isArray(parsed) ? parsed : "batch" in parsed ? parsed.batch : [parsed]) {
+        if (item && typeof item.event === "string" && item.properties) events.push({ event: item.event, properties: item.properties });
+      }
     } catch { /* not an event payload */ }
     await route.fulfill({ json: { status: 1 } });
   });

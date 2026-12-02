@@ -2,10 +2,13 @@ import { cookieConsentGiven, setCookieConsent, type CookieConsent } from "./cook
 import { applyAnalyticsConsent, captureEvent, initTelemetry } from "./telemetry";
 
 const COOKIE_POLICY_HREF = "https://generaltranslation.com/legal/cookie-policy";
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function mountStaticCookieUi() {
   let bannerEl: HTMLDivElement | null = null;
   let dialogBackdropEl: HTMLDivElement | null = null;
+  let previouslyFocused: HTMLElement | null = null;
 
   const removeBanner = () => {
     bannerEl?.remove();
@@ -16,14 +19,43 @@ function mountStaticCookieUi() {
     dialogBackdropEl?.remove();
     dialogBackdropEl = null;
     window.removeEventListener("keydown", onKeyDown);
+    if (previouslyFocused && previouslyFocused.isConnected) {
+      previouslyFocused.focus();
+    }
+    previouslyFocused = null;
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") closeDialog();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeDialog();
+      return;
+    }
+    if (event.key !== "Tab" || !dialogBackdropEl) return;
+    const dialog = dialogBackdropEl.querySelector<HTMLElement>('[role="dialog"]');
+    if (!dialog) return;
+    const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+    if (focusables.length === 0) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey) {
+      if (document.activeElement === first || !dialog.contains(document.activeElement)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (document.activeElement === last || !dialog.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+    }
   };
 
   const openDialog = (onClosed?: () => void) => {
     if (dialogBackdropEl) return;
+    previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     let consentValue: CookieConsent | undefined = cookieConsentGiven();
 
     const backdrop = document.createElement("div");
@@ -37,6 +69,7 @@ function mountStaticCookieUi() {
 
     const dialog = document.createElement("div");
     dialog.className = "cookie-dialog";
+    dialog.tabIndex = -1;
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");
     dialog.setAttribute("aria-labelledby", "fink-cookie-settings-title");
@@ -123,6 +156,8 @@ function mountStaticCookieUi() {
     backdrop.appendChild(dialog);
     document.body.appendChild(backdrop);
     dialogBackdropEl = backdrop;
+    const firstFocusable = dialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    (firstFocusable ?? dialog).focus();
     window.addEventListener("keydown", onKeyDown);
   };
 
@@ -173,6 +208,14 @@ function mountStaticCookieUi() {
     captureEvent("cookie_banner_shown");
     renderBanner();
   }
+
+  const syncBanner = () => {
+    if (cookieConsentGiven() !== undefined) removeBanner();
+  };
+  window.addEventListener("focus", syncBanner);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") syncBanner();
+  });
 
   document.querySelectorAll<HTMLElement>("[data-cookie-settings]").forEach((trigger) => {
     trigger.addEventListener("click", () => openDialog());

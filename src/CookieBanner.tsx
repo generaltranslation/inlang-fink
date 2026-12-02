@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { COOKIE_CONSENT_EVENT, cookieConsentGiven, setCookieConsent, type CookieConsent } from "./cookies";
 import { applyAnalyticsConsent, captureEvent } from "./telemetry";
 import "./cookie-banner.css";
 
 const DEFAULT_COOKIE_POLICY_HREF = "https://generaltranslation.com/legal/cookie-policy";
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function CookieSettingsDialog({
   onClose,
@@ -15,17 +17,53 @@ export function CookieSettingsDialog({
   const [consentValue, setConsentValue] = useState<CookieConsent | undefined>(undefined);
   const [trackingOpen, setTrackingOpen] = useState(false);
   const [essentialOpen, setEssentialOpen] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setConsentValue(cookieConsentGiven());
   }, []);
 
   useEffect(() => {
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    if (dialog) {
+      const focusables = dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+      (focusables[0] ?? dialog).focus();
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab" || !dialog) return;
+      const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+      if (focusables.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey) {
+        if (document.activeElement === first || !dialog.contains(document.activeElement)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !dialog.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
   }, [onClose]);
 
   const handleSave = () => {
@@ -49,6 +87,8 @@ export function CookieSettingsDialog({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="fink-cookie-settings-title"
@@ -167,6 +207,7 @@ export function CookieBanner() {
   const [mounted, setMounted] = useState(false);
   const [consentGiven, setConsentGiven] = useState<CookieConsent | "undecided">("undecided");
   const [showSettings, setShowSettings] = useState(false);
+  const customizeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const existing = cookieConsentGiven() ?? "undecided";
@@ -176,12 +217,25 @@ export function CookieBanner() {
       captureEvent("cookie_banner_shown");
     }
 
+    const syncFromCookie = () => {
+      const latest = cookieConsentGiven();
+      if (latest) setConsentGiven(latest);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncFromCookie();
+    };
     const onConsentChange = (event: Event) => {
       const detail = (event as CustomEvent<CookieConsent>).detail;
       if (detail === "yes" || detail === "no") setConsentGiven(detail);
     };
     window.addEventListener(COOKIE_CONSENT_EVENT, onConsentChange);
-    return () => window.removeEventListener(COOKIE_CONSENT_EVENT, onConsentChange);
+    window.addEventListener("focus", syncFromCookie);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener(COOKIE_CONSENT_EVENT, onConsentChange);
+      window.removeEventListener("focus", syncFromCookie);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   const handleAccept = () => {
@@ -217,7 +271,7 @@ export function CookieBanner() {
                 Reject all
               </button>
             </div>
-            <button type="button" className="cookie-btn" onClick={() => setShowSettings(true)}>
+            <button ref={customizeRef} type="button" className="cookie-btn" onClick={() => setShowSettings(true)}>
               Customize
             </button>
           </div>
@@ -226,8 +280,12 @@ export function CookieBanner() {
       {showSettings && (
         <CookieSettingsDialog
           onClose={() => {
+            const latest = cookieConsentGiven() ?? "undecided";
             setShowSettings(false);
-            setConsentGiven(cookieConsentGiven() ?? "undecided");
+            setConsentGiven(latest);
+            if (latest === "undecided") {
+              requestAnimationFrame(() => customizeRef.current?.focus());
+            }
           }}
         />
       )}

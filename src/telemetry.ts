@@ -25,6 +25,7 @@ type PostHogClient = typeof import("posthog-js").default;
 let enabled = false;
 let initPromise: Promise<PostHogClient | null> | null = null;
 let client: PostHogClient | null = null;
+let appliedConsent: CookieConsent | undefined;
 const pendingEvents: Array<{ event: string; properties?: Record<string, unknown> }> = [];
 let pendingConsent: CookieConsent | null = null;
 let pendingIdentify: { hasValue: boolean; login: string | undefined } = { hasValue: false, login: undefined };
@@ -39,6 +40,7 @@ function handleGtLinkClick(event: MouseEvent) {
 }
 
 function applyConsentToClient(posthog: PostHogClient, consent: CookieConsent) {
+  appliedConsent = consent;
   posthog.set_config({
     persistence: consent === "yes" ? "cookie" : "memory",
   });
@@ -46,6 +48,18 @@ function applyConsentToClient(posthog: PostHogClient, consent: CookieConsent) {
     posthog.startSessionRecording();
   } else {
     posthog.stopSessionRecording();
+  }
+}
+
+function syncConsentFromCookie() {
+  const latest = cookieConsentGiven();
+  if (!latest || latest === appliedConsent) return;
+  applyAnalyticsConsent(latest);
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === "visible") {
+    syncConsentFromCookie();
   }
 }
 
@@ -60,7 +74,9 @@ export function initTelemetry(): Promise<PostHogClient | null> {
 
   initPromise = (async () => {
     const { default: posthog } = await import("posthog-js");
-    const consented = (pendingConsent ?? cookieConsentGiven()) === "yes";
+    const initialConsent = pendingConsent ?? cookieConsentGiven();
+    const consented = initialConsent === "yes";
+    const appVersion = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";
 
     posthog.init(TOKEN, {
       // Through Fink's Worker (worker/index.ts), so ad blockers don't drop events.
@@ -74,14 +90,18 @@ export function initTelemetry(): Promise<PostHogClient | null> {
       disable_session_recording: !consented,
       // Set explicitly rather than relying on the SDK default.
       session_recording: { maskAllInputs: true },
-      before_send: withoutUrlDetails,
+      before_send: (event) => {
+        if (!event) return null;
+        event.properties = { ...event.properties, app: "fink", app_version: appVersion };
+        return withoutUrlDetails(event);
+      },
       // In forced local/test mode, send immediately and allow automated browser UAs.
       ...(forced ? { request_batching: false, opt_out_useragent_filter: true } : {}),
     });
 
-    const appVersion = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";
     posthog.register({ app: "fink", app_version: appVersion });
     client = posthog;
+    appliedConsent = initialConsent;
 
     if (pendingConsent) {
       applyConsentToClient(posthog, pendingConsent);
@@ -100,6 +120,8 @@ export function initTelemetry(): Promise<PostHogClient | null> {
 
     document.addEventListener("click", handleGtLinkClick, { capture: true });
     document.addEventListener("auxclick", handleGtLinkClick, { capture: true });
+    window.addEventListener("focus", syncConsentFromCookie);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return posthog;
   })();
@@ -168,10 +190,15 @@ export function __resetTelemetryForTest() {
   if (typeof document !== "undefined") {
     document.removeEventListener("click", handleGtLinkClick, { capture: true });
     document.removeEventListener("auxclick", handleGtLinkClick, { capture: true });
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }
+  if (typeof window !== "undefined") {
+    window.removeEventListener("focus", syncConsentFromCookie);
   }
   enabled = false;
   initPromise = null;
   client = null;
+  appliedConsent = undefined;
   pendingEvents.length = 0;
   pendingConsent = null;
   pendingIdentify = { hasValue: false, login: undefined };

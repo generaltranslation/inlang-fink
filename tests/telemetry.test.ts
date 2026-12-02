@@ -17,24 +17,37 @@ const posthogMock = vi.hoisted(() => ({
 vi.mock("posthog-js", () => ({ default: posthogMock }));
 
 function stubBrowser(hostname: string, cookie = "") {
-  const listeners = new Map<string, Set<EventListener>>();
+  const docListeners = new Map<string, Set<EventListener>>();
+  const winListeners = new Map<string, Set<EventListener>>();
   const doc = {
     cookie,
+    visibilityState: "visible",
     addEventListener: (type: string, fn: EventListener) => {
-      if (!listeners.has(type)) listeners.set(type, new Set());
-      listeners.get(type)!.add(fn);
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type)!.add(fn);
     },
     removeEventListener: (type: string, fn: EventListener) => {
-      listeners.get(type)?.delete(fn);
+      docListeners.get(type)?.delete(fn);
+    },
+  };
+  const win = {
+    location: { hostname, protocol: "https:" },
+    dispatchEvent: (event: Event) => {
+      for (const fn of winListeners.get(event.type) ?? []) fn(event);
+      return true;
+    },
+    addEventListener: (type: string, fn: EventListener) => {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type)!.add(fn);
+    },
+    removeEventListener: (type: string, fn: EventListener) => {
+      winListeners.get(type)?.delete(fn);
     },
   };
   vi.stubGlobal("document", doc);
-  vi.stubGlobal("window", {
-    location: { hostname, protocol: "https:" },
-    dispatchEvent: vi.fn(),
-  });
+  vi.stubGlobal("window", win);
   vi.stubGlobal("localStorage", { getItem: () => null });
-  return doc;
+  return { doc, win };
 }
 
 describe("fink telemetry and shared .inlang.com cookies", () => {
@@ -90,15 +103,34 @@ describe("fink telemetry and shared .inlang.com cookies", () => {
         autocapture: false,
         disable_session_recording: true,
         session_recording: { maskAllInputs: true },
-        before_send: withoutUrlDetails,
+        before_send: expect.any(Function),
       }),
     );
+
+    const beforeSend = posthogMock.init.mock.calls[0][1].before_send as (event: { properties?: Record<string, unknown> }) => { properties?: Record<string, unknown> };
+    const sanitized = beforeSend({ properties: { $current_url: "https://fink.inlang.com/?repo=owner/private&project=project.inlang" } });
+    expect(sanitized.properties).toMatchObject({
+      $current_url: "https://fink.inlang.com/",
+      app: "fink",
+    });
+    expect(typeof sanitized.properties?.app_version).toBe("string");
 
     applyAnalyticsConsent("yes");
     expect(posthogMock.set_config).toHaveBeenCalledWith({ persistence: "cookie" });
     expect(posthogMock.startSessionRecording).toHaveBeenCalledTimes(1);
 
     applyAnalyticsConsent("no");
+    expect(posthogMock.set_config).toHaveBeenCalledWith({ persistence: "memory" });
+    expect(posthogMock.stopSessionRecording).toHaveBeenCalledTimes(1);
+  });
+
+  test("re-reads shared cookie consent when the tab regains focus", async () => {
+    const { doc, win } = stubBrowser("fink.inlang.com", `${COOKIE_CONSENT_NAME}=yes`);
+    await initTelemetry();
+
+    doc.cookie = `${COOKIE_CONSENT_NAME}=no`;
+    win.dispatchEvent(new Event("focus"));
+
     expect(posthogMock.set_config).toHaveBeenCalledWith({ persistence: "memory" });
     expect(posthogMock.stopSessionRecording).toHaveBeenCalledTimes(1);
   });
